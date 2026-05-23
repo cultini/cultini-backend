@@ -23,6 +23,11 @@ if (!mongoUri) {
   process.exit(1);
 }
 
+if (!process.env.JWT_SECRET) {
+  console.error('Missing JWT_SECRET in .env — login cannot sign JWTs');
+  process.exit(1);
+}
+
 mongoose.connect(mongoUri)
   .then(() => {
     console.log('Connected to MongoDB');
