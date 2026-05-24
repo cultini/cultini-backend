@@ -1,237 +1,184 @@
-# Cultini Backend
+# cultini-backend
 
-A minimal, production-ready Express.js backend for user authentication using MongoDB, JWTs and bcrypt password hashing. This repository provides two authentication endpoints: register and login.
+Authentication service for **Cultini / Azetta**, a RAG-based anti-cultural-homogenization
+project focused on Amazigh (Berber) craftsmanship. This Node/Express API handles user
+registration and JWT-based login. It is one of two backends the project uses; the
+RAG/AI service lives separately in `cultini_AI` (FastAPI).
 
-## Table of contents
+## Tech stack
 
-- [Features](#features)
-- [Prerequisites](#prerequisites)
-- [Environment variables](#environment-variables)
-- [Installation](#installation)
-- [Run locally](#run-locally)
-- [API Endpoints](#api-endpoints)
-	- [Register](#register)
-	- [Login](#login)
-- [Database](#database)
-- [Authentication details](#authentication-details)
-- [Docker (Quick Deploy)](#docker-quick-deploy)
-- [Testing](#testing)
-- [Contributing](#contributing)
-- [License](#license)
+- **Runtime:** Node.js (CommonJS) — Docker image uses `node:20-alpine`
+- **Framework:** Express `^5.2`
+- **Database:** MongoDB via Mongoose `^9.6`
+- **Auth:** `jsonwebtoken` `^9` (HS256) + `bcryptjs` `^3` for password hashing
+- **Misc:** `cors`, `dotenv`
+- **Dev:** `nodemon`
 
-## Features
+## Project structure
 
-- Simple JWT-based authentication
-- Password hashing with `bcryptjs`
-- MongoDB persistence using `mongoose`
-- Minimal, easy-to-extend code structure
+```
+cultini-backend/
+├── index.js          # entrypoint: env validation, Mongo connect, server boot
+├── routes/
+│   └── auth.js       # /api/auth/{register,login}
+├── models/
+│   └── User.js       # Mongoose user schema
+├── Dockerfile        # node:20-alpine, exposes 3000
+├── render.yaml       # Render web-service blueprint
+└── package.json
+```
 
 ## Prerequisites
 
-- Node.js 18+ (or compatible)
-- npm or yarn
-- A MongoDB connection (Atlas or local)
+- Node.js 20+
+- A MongoDB instance — local (`mongodb://127.0.0.1:27017/cultini`) or MongoDB Atlas
 
-## Environment variables
-
-Create a `.env` file in the project root with the following variables:
-
-```
-DB_URI=mongodb+srv://<user>:<password>@cluster0.mongodb.net/cultini?retryWrites=true&w=majority
-JWT_SECRET=your_strong_jwt_secret_here
-JWT_EXPIRES_IN=7d
-PORT=3000
-```
-
-Notes:
-- `DB_URI` must point to a reachable MongoDB instance.
-- `JWT_SECRET` should be a long, unguessable string.
-- `JWT_EXPIRES_IN` is optional; defaults to `7d`.
-
-## Installation
-
-Install dependencies:
+## Setup
 
 ```bash
 npm install
 ```
 
-## Run locally
+Create a `.env` file in the project root (there is no committed `.env.example` yet —
+add one if you like; these are the variables the app reads):
 
-Development (auto-reload):
+```dotenv
+PORT=3000
+DB_URI=mongodb://127.0.0.1:27017/cultini
+JWT_SECRET=replace-with-a-long-random-string
+JWT_EXPIRES_IN=7d
+```
+
+### Environment variables
+
+| Variable | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `DB_URI` | Yes | — | MongoDB connection string. The process exits on startup if missing. |
+| `JWT_SECRET` | Yes | — | Secret used to sign JWTs. The process exits on startup if missing. |
+| `PORT` | No | `3000` | HTTP port. On Render this is injected automatically — do not set it there. |
+| `JWT_EXPIRES_IN` | No | `7d` | JWT lifetime (e.g. `7d`, `24h`). |
+
+## Running
 
 ```bash
-npm run dev
+npm run dev     # nodemon, auto-reload
+npm start       # node index.js
 ```
 
-Production:
+The server listens on `http://localhost:3000` by default. On boot it connects to
+`DB_URI` first, then starts listening; a missing `DB_URI` or `JWT_SECRET` aborts startup.
+
+## API reference
+
+CORS is currently open (`cors()` with defaults) and `express.json()` parses request
+bodies. There is no token-verification middleware yet — no routes are protected.
+
+### `GET /` — health check
 
 ```bash
-npm start
+curl http://localhost:3000/
 ```
 
-The server listens on `PORT` (default `3000`) and mounts the auth routes at `/api/auth`.
-
-## API Endpoints
-
-Base path: `/api/auth`
-
-### Register
-
-- URL: `POST /api/auth/register`
-- Body (JSON): `{ "name": "Jane", "email": "jane@example.com", "password": "secret" }`
-
-Successful response:
-
-```http
-HTTP/1.1 201 Created
-Content-Type: application/json
-
-{
-	"message": "User created successfully"
-}
+```json
+{ "message": "Cultini API is running" }
 ```
 
-Curl example:
+Also used as the Render health-check path.
+
+### `POST /api/auth/register`
+
+Creates a user. The password is hashed with bcrypt (10 salt rounds) before storage.
+No token is returned — clients log in separately.
 
 ```bash
 curl -X POST http://localhost:3000/api/auth/register \
-	-H "Content-Type: application/json" \
-	-d '{"name":"Jane","email":"jane@example.com","password":"secret"}'
+  -H "Content-Type: application/json" \
+  -d '{"name":"Amina","email":"amina@example.com","password":"secret123"}'
 ```
 
-JS (fetch) example:
+| Status | Body |
+| --- | --- |
+| `201` | `{ "message": "User created successfully" }` |
+| `400` | `{ "message": "Email already in use" }` |
+| `500` | `{ "message": "<error detail>" }` |
 
-```js
-fetch('http://localhost:3000/api/auth/register', {
-	method: 'POST',
-	headers: { 'Content-Type': 'application/json' },
-	body: JSON.stringify({ name: 'Jane', email: 'jane@example.com', password: 'secret' }),
-})
-.then(res => res.json())
-.then(console.log)
-.catch(console.error);
-```
+### `POST /api/auth/login`
 
-Error cases:
-- `400` — Email already in use (when the provided email is already registered)
-- `500` — Server error
-
-### Login
-
-- URL: `POST /api/auth/login`
-- Body (JSON): `{ "email": "jane@example.com", "password": "secret" }`
-
-Successful response:
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json
-
-{
-	"token": "<jwt-token>",
-	"user": { "id": "<userId>", "name": "Jane", "email": "jane@example.com" }
-}
-```
-
-Curl example:
+Verifies credentials and returns a signed JWT. The token payload is `{ id }`, signed
+with `JWT_SECRET` and expiring after `JWT_EXPIRES_IN`.
 
 ```bash
 curl -X POST http://localhost:3000/api/auth/login \
-	-H "Content-Type: application/json" \
-	-d '{"email":"jane@example.com","password":"secret"}'
+  -H "Content-Type: application/json" \
+  -d '{"email":"amina@example.com","password":"secret123"}'
 ```
 
-JS (fetch) example:
+| Status | Body |
+| --- | --- |
+| `200` | `{ "token": "<jwt>", "user": { "id": "<id>", "name": "Amina", "email": "amina@example.com" } }` |
+| `404` | `{ "message": "User not found" }` |
+| `400` | `{ "message": "Wrong password" }` |
+| `500` | `{ "message": "<error detail>" }` |
+
+## Data model
+
+`models/User.js` — one collection:
 
 ```js
-fetch('http://localhost:3000/api/auth/login', {
-	method: 'POST',
-	headers: { 'Content-Type': 'application/json' },
-	body: JSON.stringify({ email: 'jane@example.com', password: 'secret' }),
-})
-.then(res => res.json())
-.then(data => {
-	// store token for authenticated requests
-	localStorage.setItem('token', data.token);
-	console.log('Logged in user', data.user);
-})
-.catch(console.error);
+{
+  name:     { type: String, required: true },
+  email:    { type: String, required: true, unique: true },
+  password: { type: String, required: true },  // bcrypt hash
+}
+// + createdAt / updatedAt (timestamps: true)
 ```
 
-Error cases:
-- `404` — User not found
-- `400` — Wrong password
-- `500` — Server error
+## Request flow
 
-## Database
-
-This project uses MongoDB via Mongoose. If using Atlas, create a free cluster and obtain the connection string, then set `DB_URI` in `.env`.
-
-Example local URI:
-
-```
-mongodb://localhost:27017/cultini
+```mermaid
+flowchart LR
+  Client[Flutter app / curl] -->|HTTP JSON| Express[Express app  index.js]
+  Express -->|cors + json| Auth[routes/auth.js]
+  Auth -->|Mongoose| Mongo[(MongoDB)]
+  Auth -->|sign JWT| Client
 ```
 
-## Authentication details
-
-- Passwords are hashed with `bcryptjs` before storage.
-- JWTs are signed using the `JWT_SECRET` and include the user `_id` in the payload.
-- Tokens expire according to `JWT_EXPIRES_IN`.
-
-Protecting routes:
-
-To protect other routes, verify the `Authorization: Bearer <token>` header and validate the token using `jsonwebtoken` with the same `JWT_SECRET`.
-
-## Docker (Quick Deploy)
-
-Below is a minimal example to run the app in Docker (you can create these files in the repo):
-
-`Dockerfile` example:
-
-```
-FROM node:18-alpine
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci --only=production
-COPY . .
-ENV NODE_ENV=production
-EXPOSE 3000
-CMD ["node", "index.js"]
-```
-
-Example `docker run` (pass the env vars):
+## Docker
 
 ```bash
 docker build -t cultini-backend .
-docker run -e DB_URI="${DB_URI}" -e JWT_SECRET="${JWT_SECRET}" -p 3000:3000 cultini-backend
+docker run --rm -p 3000:3000 --env-file .env cultini-backend
 ```
 
-## Testing
+The image is `node:20-alpine`, installs production deps with `npm ci --omit=dev`,
+and exposes port `3000`.
 
-There are no automated tests included. To manually test, run the server and use the curl or JS examples above.
+## Deploy to Render
 
-## Contributing
+Deployed on Render's free tier using the native Node runtime, with MongoDB Atlas
+(free M0) as the database. The `render.yaml` blueprint defines the web service
+(region `frankfurt`, build `npm ci`, start `node index.js`, health check `/`).
 
-Contributions are welcome. Suggested workflow:
+### Required environment variables
 
-1. Fork the repository
-2. Create a feature branch
-3. Open a pull request
+| Variable | How to set | Notes |
+| --- | --- | --- |
+| `DB_URI` | Set manually in the Render dashboard (`sync: false`) | MongoDB Atlas connection string |
+| `JWT_SECRET` | Auto-generated by Render (`generateValue: true`) | Strong secret for signing JWTs |
+| `JWT_EXPIRES_IN` | Provided by the blueprint (`7d`) | JWT lifetime |
 
-Please keep changes focused and add tests for new behavior.
+`PORT` is injected by Render automatically — do not set it.
 
-## License
+### MongoDB Atlas network access
 
-This project is licensed under the MIT License — see the `LICENSE` file for details.
+In Atlas, under **Network Access**, allow `0.0.0.0/0`. Render free-tier egress
+IPs are not static, so you cannot allowlist a fixed address.
 
----
+## Troubleshooting
 
-If you want, I can also:
-
-- add a `LICENSE` file (MIT) to the repo
-- create a basic `Dockerfile` and `docker-compose.yml`
-- export a Postman collection for the auth endpoints
-
-Let me know which of the above you'd like next.
+- **Server exits immediately on start** — `DB_URI` or `JWT_SECRET` is missing from `.env`.
+- **`MongoDB connection error`** — check the connection string and, for Atlas, that
+  Network Access allows your IP (or `0.0.0.0/0`).
+- **Login works locally but not from a device/emulator** — the Flutter app reaches
+  this service via `AUTH_BASE_URL`; from the Android emulator the host is `10.0.2.2`,
+  not `localhost`.
